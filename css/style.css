@@ -868,3 +868,13 @@ button.ev-media{display:block;cursor:zoom-in}
 @media (max-width:380px){.socials{grid-template-columns:1fr}}
 .proj-media img.contain{object-fit:contain;background:#fff}
 .proj-media.play-corner .play{left:auto;top:auto;right:16px;bottom:16px;margin:0}
+/* Also: web games pair */
+.also-games{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:12px}
+.also-game{display:flex;flex-direction:column;border:1.5px solid #000;border-radius:14px;overflow:hidden;background:var(--panel);box-shadow:var(--pop)}
+.also-game .ag-media{display:block;aspect-ratio:16/10;border-bottom:1.5px solid #000}
+.also-game:hover .ag-media img{transform:scale(1.05)}
+.also-game .ag-body{display:flex;flex-direction:column;gap:10px;padding:20px 22px 22px;flex:1}
+.also-game .ag-body b{font-family:var(--display);font-weight:800;font-size:28px;text-transform:uppercase;line-height:1}
+.also-game .ag-body>span{color:var(--ink-2);font-size:14.5px;line-height:1.55}
+.also-game .ag-body .btn{align-self:flex-start;margin-top:auto}
+@media (max-width:760px){.also-games{grid-template-columns:1fr}}
