@@ -34,6 +34,7 @@ window.PV_DATA = (function () {
       { t: 'Introduction to Lighting & Post-Processing', href: 'https://docs.google.com/presentation/d/1Hxi_BT0Tqxl57kRG5ZdB5nt57Wsz_kGOk7sxVZkO5gw/edit', img: 'assets/deck-4.jpg', h: 300 }
     ],
     reels: [
+      { t: 'Flower in a Hurricane', sub: 'A rose burning in a hurricane lamp on a stormy night · lighting & atmosphere', eng: 'Unity URP', vid: '2vOotERJO68' },
       { t: 'Forza Horizon × Ghibli', sub: 'Stylized cinematic racing trailer', eng: 'Unity 6', vid: '_4FPlhUJdsA', link: 'https://prantooo.artstation.com/projects/Qxn6x4' },
       { t: "Warrior's Tale", sub: 'Environment & cinematic', eng: 'Unreal Engine 5', vid: '2pQdvQd2vJY' },
       { t: 'Ghibli Rail Station', sub: 'Anime-inspired station', eng: 'Unity URP', vid: '6Y-K9q2Mqtc' },
