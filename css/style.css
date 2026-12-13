@@ -878,3 +878,11 @@ button.ev-media{display:block;cursor:zoom-in}
 .also-game .ag-body>span{color:var(--ink-2);font-size:14.5px;line-height:1.55}
 .also-game .ag-body .btn{align-self:flex-start;margin-top:auto}
 @media (max-width:760px){.also-games{grid-template-columns:1fr}}
+/* reels v2: smaller cards, title always visible on the card */
+.reel{width:min(46vw,760px)}
+.reel-cap{position:absolute;left:0;right:0;bottom:0;z-index:2;margin:0;padding:56px 22px 18px;flex-wrap:wrap;gap:6px 14px;align-items:baseline;background:linear-gradient(to top,rgba(0,0,0,.88),rgba(0,0,0,.55) 55%,transparent);border-radius:0 0 14px 14px;pointer-events:none}
+.reel-cap b{font-size:clamp(20px,2vw,32px);color:#fff;text-shadow:2px 2px 0 #000}
+.reel-cap i{margin-left:0;flex-basis:100%;color:#d9d3ca}
+.reel-cap .n{color:#ff7a5c}
+@media (max-width:900px){.reel{width:72vw}}
+@media (max-width:600px){.reel{width:84vw}.reel-cap{padding:40px 16px 14px}.reel-cap i{display:block}}
