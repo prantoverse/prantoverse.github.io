@@ -1,6 +1,6 @@
 # Prantoverse
 
-Personal portfolio of **Mutakabbirul Islam Pranto**, game developer & XR researcher and Co-Founder of patiHash Creative.
+Personal portfolio of **Mutakabbirul Islam Pranto**, game developer & XR researcher and Co-Founder and CEO of patiHash Creative.
 
 **Live:** https://prantoverse.github.io
 
