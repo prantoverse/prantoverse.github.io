@@ -256,55 +256,97 @@ void main(){
   const spaceman = new THREE.Group(); holder.add(spaceman);
   let mixer = null, hips = null, hipsX = 0, hipsZ = 0, modelReady = false, fadeIn = 0;
   const modelMats = [];
-  // live visor reflection: the visor mirrors the actual tunnel / black hole being rendered behind it
-  function addLiveReflection(mat, strength, tint) {
+  // Surreal shading for every part of the suit:
+  //  - the lower legs dissolve into drifting embers (Dali-style), with a hot coral edge
+  //  - reflective parts (visor, displays) mirror the live tunnel / black hole behind him,
+  //    blended with a calm dusk sea that isn't there at all (Magritte-style)
+  const dissolve = { uCut: { value: -0.62 }, uTime: { value: 0 }, uInv: { value: new THREE.Matrix4() } };
+  function patchMaterial(mat, refl, tint) {
+    mat.userData.refl = refl || 0;
     mat.onBeforeCompile = sh => {
-      sh.uniforms.tBg = { value: bgTarget.texture };
-      sh.uniforms.uRefl = { value: strength }; mat.userData.refl = strength;
-      sh.uniforms.uTint = { value: tint };
+      Object.assign(sh.uniforms, dissolve, { tBg: { value: bgTarget.texture }, uRefl: { value: refl || 0 }, uTint: { value: tint || new THREE.Color(1, 1, 1) } });
       mat.userData.shader = sh;
-      sh.fragmentShader = 'uniform sampler2D tBg;uniform float uRefl;uniform vec3 uTint;\n' + sh.fragmentShader.replace(
-        '#include <lights_fragment_end>',
-        `#include <lights_fragment_end>
-        {
-          vec3 vd = normalize(vViewPosition);
-          vec3 rv = reflect(-vd, normal);
-          float m = 2.0 * sqrt(rv.x*rv.x + rv.y*rv.y + (rv.z+1.0)*(rv.z+1.0));
-          vec2 ruv = clamp(rv.xy / m + 0.5, 0.0, 1.0);
-          vec3 live = texture2D(tBg, ruv).rgb;
-          float fres = 0.35 + 0.65 * pow(1.0 - clamp(dot(normal, vd), 0.0, 1.0), 2.0);
-          totalEmissiveRadiance += live * uTint * uRefl * fres;
-        }`);
+      sh.vertexShader = 'varying vec3 vWPos;\n' + sh.vertexShader.replace('#include <project_vertex>',
+        '#include <project_vertex>\n vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = `uniform sampler2D tBg; uniform float uRefl, uCut, uTime; uniform vec3 uTint; uniform mat4 uInv; varying vec3 vWPos;
+        float h3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+        float n3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
+                     mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+        ` + sh.fragmentShader
+        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+          vec3 lp = (uInv * vec4(vWPos, 1.0)).xyz;
+          float nz = n3(lp * 9.0 + vec3(0.0, uTime * 0.35, 0.0)) * 0.6 + n3(lp * 23.0 - uTime * 0.2) * 0.4;
+          float edgeD = lp.y - (uCut + (nz - 0.5) * 0.34);
+          if (edgeD < 0.0) discard;
+          float burn = 1.0 - smoothstep(0.0, 0.05, edgeD);`)
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+          totalEmissiveRadiance += vec3(1.0, 0.36, 0.2) * burn * 4.0;
+          if (uRefl > 0.0) {
+            vec3 vd = normalize(vViewPosition);
+            vec3 rv = reflect(-vd, normal);
+            float m = 2.0 * sqrt(rv.x*rv.x + rv.y*rv.y + (rv.z+1.0)*(rv.z+1.0));
+            vec3 live = texture2D(tBg, clamp(rv.xy / m + 0.5, 0.0, 1.0)).rgb;
+            // a dusk sea that isn't there: horizon, low sun, a few glints on the water
+            float hz = rv.y + 0.08;
+            vec3 sky = mix(vec3(1.0, 0.42, 0.26), vec3(0.03, 0.16, 0.2), smoothstep(0.0, 0.6, hz));
+            vec3 sea = mix(vec3(0.02, 0.06, 0.08), vec3(0.5, 0.18, 0.1), exp(hz * 9.0));
+            vec3 dream = hz > 0.0 ? sky : sea;
+            dream += vec3(1.0, 0.85, 0.6) * smoothstep(0.06, 0.0, length(vec2(rv.x * 1.1 + 0.18, hz - 0.07))) * 2.5;
+            dream += vec3(1.0, 0.6, 0.4) * step(hz, 0.0) * pow(max(0.0, n3(vec3(rv.x * 60.0, hz * 300.0, uTime))), 12.0) * 2.0 * exp(hz * 6.0);
+            float fres = 0.35 + 0.65 * pow(1.0 - clamp(dot(normal, vd), 0.0, 1.0), 2.0);
+            totalEmissiveRadiance += mix(live, dream, 0.55) * uTint * uRefl * fres;
+          }`);
     };
     mat.needsUpdate = true;
   }
   function tuneMaterial(m) {
     const n = (m.name || '').toLowerCase();
-    let out = m;
+    let out = m, refl = 0, tint = null;
+    const dim = k => m.color && m.color.multiplyScalar(k);
     if (n.includes('visor')) {
-      out = new THREE.MeshPhysicalMaterial({ name: m.name, color: 0x7a4c12, metalness: 1, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 2.0 });
-      addLiveReflection(out, 2.6, new THREE.Color(1.0, 0.78, 0.45));
+      out = new THREE.MeshPhysicalMaterial({ name: m.name, color: 0x4a2c08, metalness: 1, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 1.4 });
+      refl = 2.4; tint = new THREE.Color(1.0, 0.8, 0.5);
     } else if (n.includes('displays')) {
-      out = new THREE.MeshPhysicalMaterial({ name: m.name, color: 0x05101a, metalness: 0.2, roughness: 0.08, clearcoat: 1, envMapIntensity: 1.6 });
-      addLiveReflection(out, 0.6, new THREE.Color(0.6, 0.9, 1.0));
+      out = new THREE.MeshPhysicalMaterial({ name: m.name, color: 0x03080d, metalness: 0.2, roughness: 0.08, clearcoat: 1, envMapIntensity: 1.0 });
+      refl = 0.5; tint = new THREE.Color(0.6, 0.9, 1.0);
     } else if (n.includes('lamps')) {
-      m.emissive = new THREE.Color(0xd8f4ff); m.emissiveIntensity = 2.2; m.metalness = 0; m.roughness = 0.3;
+      m.emissive = new THREE.Color(0xd8f4ff); m.emissiveIntensity = 1.6; m.metalness = 0; m.roughness = 0.3;
     } else if (n.includes('silver') || n.includes('gunmetal')) {
-      m.metalness = 0.9; m.roughness = Math.max(0.22, m.roughness); m.envMapIntensity = 1.2;
+      m.metalness = 0.9; m.roughness = Math.max(0.24, m.roughness); m.envMapIntensity = 0.9; dim(0.6);
     } else if (n.includes('fabric')) {
-      m.metalness = 0; m.roughness = 0.82; m.envMapIntensity = 0.7;
+      m.metalness = 0; m.roughness = 0.86; m.envMapIntensity = 0.45; dim(0.4);
     } else if (n.includes('shell')) {
-      m.metalness = 0; m.roughness = 0.32; m.envMapIntensity = 1.0;
+      m.metalness = 0; m.roughness = 0.34; m.envMapIntensity = 0.6; dim(0.44);
+    } else if (n.includes('orange') || n.includes('insignia red')) {
+      m.metalness = 0; m.envMapIntensity = 0.5; dim(0.7);
     } else {
-      m.metalness = 0.05; m.envMapIntensity = 0.8;
+      m.metalness = 0.05; m.envMapIntensity = 0.5; dim(0.6);
     }
+    patchMaterial(out, refl, tint);
     out.transparent = true; out.opacity = 0; modelMats.push(out);
     return out;
   }
+  // embers drifting off the dissolving legs
+  const EMB = isMobile ? 140 : 260;
+  const embGeo = new THREE.BufferGeometry();
+  const embPos = new Float32Array(EMB * 3), embCol = new Float32Array(EMB * 3), embVel = new Float32Array(EMB * 3), embLife = new Float32Array(EMB);
+  embGeo.setAttribute('position', new THREE.BufferAttribute(embPos, 3));
+  embGeo.setAttribute('color', new THREE.BufferAttribute(embCol, 3));
+  const dot = document.createElement('canvas'); dot.width = dot.height = 32;
+  { const g = dot.getContext('2d'), gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, '#fff'); gr.addColorStop(0.35, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); }
+  const embers = new THREE.Points(embGeo, new THREE.PointsMaterial({ size: 0.05, map: new THREE.CanvasTexture(dot), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  embers.frustumCulled = false; embers.visible = false; spaceman.add(embers);
+  function spawnEmber(i) {
+    embPos[i * 3] = (Math.random() - 0.5) * 0.5; embPos[i * 3 + 1] = dissolve.uCut.value + (Math.random() - 0.3) * 0.18; embPos[i * 3 + 2] = (Math.random() - 0.5) * 0.35;
+    embVel[i * 3] = (Math.random() - 0.5) * 0.12; embVel[i * 3 + 1] = -0.08 - Math.random() * 0.22; embVel[i * 3 + 2] = -0.1 - Math.random() * 0.3;
+    embLife[i] = 1.5 + Math.random() * 2.5;
+  }
+  for (let i = 0; i < EMB; i++) { spawnEmber(i); embLife[i] *= Math.random(); }
   if (THREE.GLTFLoader) {
     const loader = new THREE.GLTFLoader();
     if (window.MeshoptDecoder) loader.setMeshoptDecoder(MeshoptDecoder);
-    loader.load('assets/models/astronaut.glb?v=1', gltf => {
+    loader.load('assets/models/astronaut.glb?v=2', gltf => {
       const model = gltf.scene;
       model.traverse(o => {
         if (o.isMesh) {
@@ -336,7 +378,7 @@ void main(){
   // lights
   scene.add(new THREE.HemisphereLight(0xcff6f0, 0x061418, 0.3));
   const rim = new THREE.DirectionalLight(0xff6a4e, 3.0); rim.position.set(-0.5, 0.6, -4); scene.add(rim);
-  const key = new THREE.DirectionalLight(0xfff0dc, 0.75); key.position.set(2.5, 2, 4); scene.add(key);
+  const key = new THREE.DirectionalLight(0xfff0dc, 0.4); key.position.set(2.5, 2, 4); scene.add(key);
   const fill = new THREE.DirectionalLight(0x2fd6c4, 1.0); fill.position.set(-3, -1, 2); scene.add(fill);
 
   /* ---------------- sizing ---------------- */
@@ -395,6 +437,20 @@ void main(){
       const pull = Math.max(0, U.bh);
       spaceman.scale.set(1 - pull * 0.16, 1 + pull * 0.42, 1 - pull * 0.16);
       modelMats.forEach(m => { const sh = m.userData.shader; if (sh) sh.uniforms.uRefl.value = m.userData.refl * (1 + pull * 0.8); });
+      // the dissolve breathes: legs crumble to the shins, then slowly reform; deeper near the black hole
+      dissolve.uTime.value = t;
+      dissolve.uCut.value = -0.66 + Math.sin(t * 0.35) * 0.08 + pull * 0.45;
+      spaceman.updateMatrixWorld(); dissolve.uInv.value.copy(spaceman.matrixWorld).invert();
+      embers.visible = fadeIn > 0.5;
+      const ds = dt / 1000;
+      for (let i = 0; i < EMB; i++) {
+        embLife[i] -= ds;
+        if (embLife[i] <= 0) spawnEmber(i);
+        embPos[i * 3] += embVel[i * 3] * ds; embPos[i * 3 + 1] += embVel[i * 3 + 1] * ds; embPos[i * 3 + 2] += embVel[i * 3 + 2] * ds;
+        const f = Math.min(1, embLife[i] / 1.2) * fadeIn;
+        embCol[i * 3] = 1.0 * f; embCol[i * 3 + 1] = 0.42 * f; embCol[i * 3 + 2] = 0.26 * f;
+      }
+      embGeo.attributes.position.needsUpdate = true; embGeo.attributes.color.needsUpdate = true;
     }
     R.sh.rotation.z = 0.9 + Math.sin(t * 1.1) * 0.12;
     L.sh.rotation.z = -0.55 + Math.sin(t * 0.9 + 1) * 0.08;
@@ -418,8 +474,8 @@ void main(){
       scene.add(tether);
     } else if (tether) { scene.remove(tether); tether.geometry.dispose(); tether = null; }
 
-    rim.intensity = 3.2 * (1 - U.mix * 0.4);
-    key.intensity = 0.75 + U.mix * 0.45;
+    rim.intensity = (modelReady ? 4.2 : 3.2) * (1 - U.mix * 0.4);
+    key.intensity = (modelReady ? 0.26 : 0.75) + U.mix * 0.3;
 
     renderer.setRenderTarget(bgTarget);
     renderer.render(bgScene, orthoCam);
