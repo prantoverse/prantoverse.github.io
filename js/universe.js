@@ -250,6 +250,83 @@ void main(){
 
   astro.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
   const holder = new THREE.Group(); holder.add(astro); scene.add(holder);
+  astro.visible = false; // the procedural suit is only a fallback now
+
+  /* ---------- the real astronaut (Mixamo rig, "Treading Water") ---------- */
+  const spaceman = new THREE.Group(); holder.add(spaceman);
+  let mixer = null, hips = null, hipsX = 0, hipsZ = 0, modelReady = false, fadeIn = 0;
+  const modelMats = [];
+  // live visor reflection: the visor mirrors the actual tunnel / black hole being rendered behind it
+  function addLiveReflection(mat, strength, tint) {
+    mat.onBeforeCompile = sh => {
+      sh.uniforms.tBg = { value: bgTarget.texture };
+      sh.uniforms.uRefl = { value: strength }; mat.userData.refl = strength;
+      sh.uniforms.uTint = { value: tint };
+      mat.userData.shader = sh;
+      sh.fragmentShader = 'uniform sampler2D tBg;uniform float uRefl;uniform vec3 uTint;\n' + sh.fragmentShader.replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        {
+          vec3 vd = normalize(vViewPosition);
+          vec3 rv = reflect(-vd, normal);
+          float m = 2.0 * sqrt(rv.x*rv.x + rv.y*rv.y + (rv.z+1.0)*(rv.z+1.0));
+          vec2 ruv = clamp(rv.xy / m + 0.5, 0.0, 1.0);
+          vec3 live = texture2D(tBg, ruv).rgb;
+          float fres = 0.35 + 0.65 * pow(1.0 - clamp(dot(normal, vd), 0.0, 1.0), 2.0);
+          totalEmissiveRadiance += live * uTint * uRefl * fres;
+        }`);
+    };
+    mat.needsUpdate = true;
+  }
+  function tuneMaterial(m) {
+    const n = (m.name || '').toLowerCase();
+    let out = m;
+    if (n.includes('visor')) {
+      out = new THREE.MeshPhysicalMaterial({ name: m.name, color: 0x7a4c12, metalness: 1, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 2.0 });
+      addLiveReflection(out, 2.6, new THREE.Color(1.0, 0.78, 0.45));
+    } else if (n.includes('displays')) {
+      out = new THREE.MeshPhysicalMaterial({ name: m.name, color: 0x05101a, metalness: 0.2, roughness: 0.08, clearcoat: 1, envMapIntensity: 1.6 });
+      addLiveReflection(out, 0.6, new THREE.Color(0.6, 0.9, 1.0));
+    } else if (n.includes('lamps')) {
+      m.emissive = new THREE.Color(0xd8f4ff); m.emissiveIntensity = 2.2; m.metalness = 0; m.roughness = 0.3;
+    } else if (n.includes('silver') || n.includes('gunmetal')) {
+      m.metalness = 0.9; m.roughness = Math.max(0.22, m.roughness); m.envMapIntensity = 1.2;
+    } else if (n.includes('fabric')) {
+      m.metalness = 0; m.roughness = 0.82; m.envMapIntensity = 0.7;
+    } else if (n.includes('shell')) {
+      m.metalness = 0; m.roughness = 0.32; m.envMapIntensity = 1.0;
+    } else {
+      m.metalness = 0.05; m.envMapIntensity = 0.8;
+    }
+    out.transparent = true; out.opacity = 0; modelMats.push(out);
+    return out;
+  }
+  if (THREE.GLTFLoader) {
+    const loader = new THREE.GLTFLoader();
+    if (window.MeshoptDecoder) loader.setMeshoptDecoder(MeshoptDecoder);
+    loader.load('assets/models/astronaut.glb?v=1', gltf => {
+      const model = gltf.scene;
+      model.traverse(o => {
+        if (o.isMesh) {
+          o.frustumCulled = false;
+          o.material = Array.isArray(o.material) ? o.material.map(tuneMaterial) : tuneMaterial(o.material);
+        }
+        if (o.isBone && /Hips$/.test(o.name)) hips = o;
+      });
+      // the rig is ~1 unit tall with feet at 0: centre it and match the old suit's size
+      const S = 1.85; model.scale.setScalar(S); model.position.y = -0.52 * S;
+      spaceman.add(model);
+      if (hips) { hipsX = hips.position.x; hipsZ = hips.position.z; }
+      if (gltf.animations.length) {
+        mixer = new THREE.AnimationMixer(model);
+        const act = mixer.clipAction(gltf.animations[0]);
+        act.setLoop(THREE.LoopPingPong); // seamless: plays forward then back, so the trimmed clip never pops
+        act.play();
+        mixer.timeScale = 0.42; // slow, dreamy zero-g
+      }
+      modelReady = true;
+    }, undefined, () => { astro.visible = true; });
+  } else { astro.visible = true; }
 
   // tether
   const tetherMat = new THREE.MeshStandardMaterial({ color: 0xd8d0c2, roughness: 0.6 });
@@ -308,6 +385,17 @@ void main(){
       U.arot + Math.sin(t * 0.3) * 0.25 + mouse.x * 0.5,
       Math.sin(t * 0.4) * 0.12 - 0.15 + U.aspin
     );
+    if (modelReady) {
+      mixer && mixer.update(reduce ? 0 : dt / 1000);
+      if (hips) { hips.position.x = hipsX; hips.position.z = hipsZ; } // keep him in place
+      if (fadeIn < 1) { fadeIn = Math.min(1, fadeIn + dt / 900); modelMats.forEach(m => { m.opacity = fadeIn; if (fadeIn >= 1) m.transparent = false; }); }
+      // the model reads best a little turned toward the light, tumbling slowly in the tunnel
+      spaceman.rotation.set(astro.rotation.x + 0.2, astro.rotation.y - 0.35 + Math.sin(t * 0.21) * 0.3, astro.rotation.z * 0.6);
+      // surreal: near the black hole he is stretched by its gravity, and the visor flares
+      const pull = Math.max(0, U.bh);
+      spaceman.scale.set(1 - pull * 0.16, 1 + pull * 0.42, 1 - pull * 0.16);
+      modelMats.forEach(m => { const sh = m.userData.shader; if (sh) sh.uniforms.uRefl.value = m.userData.refl * (1 + pull * 0.8); });
+    }
     R.sh.rotation.z = 0.9 + Math.sin(t * 1.1) * 0.12;
     L.sh.rotation.z = -0.55 + Math.sin(t * 0.9 + 1) * 0.08;
     LL.hip.rotation.x = 0.35 + Math.sin(t * 0.7) * 0.08;
@@ -315,8 +403,8 @@ void main(){
 
     // tether trailing behind into the tunnel (fades as we leave it)
     if (U.mix < 0.95 && U.ascale > 0.2) {
-      astro.updateMatrixWorld();
-      const start = new THREE.Vector3(0, 0.1, -0.5).applyMatrix4(astro.matrixWorld);
+      const anchor = modelReady ? spaceman : astro; anchor.updateMatrixWorld();
+      const start = new THREE.Vector3(0, modelReady ? 0.3 : 0.1, modelReady ? -0.3 : -0.5).applyMatrix4(anchor.matrixWorld);
       for (let i = 0; i < tPts.length; i++) {
         const k = i / (tPts.length - 1);
         tPts[i].set(
